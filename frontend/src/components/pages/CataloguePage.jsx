@@ -1,48 +1,62 @@
 import { useState, useEffect } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { apiRequest } from '../../utils/api'
 import './catalogue-page.css'
+import './CatalogueFilters.css'
 
 function CataloguePage() {
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
   const [showFilters, setShowFilters] = useState(false)
   const [products, setProducts] = useState([])
   const [categories, setCategories] = useState([])
   const [brands, setBrands] = useState([])
-  const [rootCategories, setRootCategories] = useState([])
-  const [rootBrands, setRootBrands] = useState([])
-  const [expandedCategories, setExpandedCategories] = useState(new Set())
-  const [expandedBrands, setExpandedBrands] = useState(new Set())
   const [dosageForms, setDosageForms] = useState([])
-  const [activeIngredients, setActiveIngredients] = useState([])
   const [wishlist, setWishlist] = useState([])
   const [loading, setLoading] = useState(true)
-  const [filters, setFilters] = useState({
-    categories: [],
-    brands: [],
-    categoryTypes: [],
-    brandTypes: [],
-    priceRange: '',
-    prescriptionRequired: null,
-    dosageForms: [],
-    activeIngredients: [],
-    expiryRange: '',
-    stockRange: '',
-    inStock: true
+  const [pagination, setPagination] = useState({
+    page: 1,
+    limit: 20,
+    total: 0,
+    totalPages: 0
   })
-  const [sortBy, setSortBy] = useState('name')
+  
+  // Initialize filters from URL params
+  const [filters, setFilters] = useState({
+    search: searchParams.get('search') || '',
+    categoryId: searchParams.get('categoryId') || '',
+    brandId: searchParams.get('brandId') || '',
+    prescriptionRequired: searchParams.get('prescriptionRequired') || '',
+    dosageForm: searchParams.get('dosageForm') || '',
+    minPrice: searchParams.get('minPrice') || '',
+    maxPrice: searchParams.get('maxPrice') || '',
+    sortBy: searchParams.get('sortBy') || 'name',
+    sortOrder: searchParams.get('sortOrder') || 'asc'
+  })
   const [message, setMessage] = useState('')
 
   useEffect(() => {
     fetchWishlist()
-    fetchProducts()
     fetchCategories()
     fetchBrands()
-    fetchRootCategories()
-    fetchRootBrands()
     fetchDosageForms()
-    fetchActiveIngredients()
   }, [])
+  
+  // Update URL when filters change
+  useEffect(() => {
+    const params = new URLSearchParams()
+    Object.entries(filters).forEach(([key, value]) => {
+      if (value && value !== '') {
+        params.set(key, value)
+      }
+    })
+    setSearchParams(params)
+  }, [filters, setSearchParams])
+  
+  // Fetch products when filters or pagination change
+  useEffect(() => {
+    fetchProducts()
+  }, [filters, pagination.page])
 
   const fetchWishlist = async () => {
     try {
@@ -60,15 +74,34 @@ function CataloguePage() {
     }
   }
 
-  useEffect(() => {
-    fetchProducts()
-  }, [filters, sortBy])
-
   const fetchProducts = async () => {
     try {
       setLoading(true)
-      const response = await apiRequest('/api/products')
-      setProducts(response)
+      
+      // Build query parameters
+      const params = new URLSearchParams()
+      
+      if (filters.search) params.set('q', filters.search)
+      if (filters.categoryId) params.set('categoryId', filters.categoryId)
+      if (filters.brandId) params.set('brandId', filters.brandId)
+      if (filters.prescriptionRequired) params.set('prescriptionRequired', filters.prescriptionRequired === 'true')
+      if (filters.dosageForm) params.set('dosageForm', filters.dosageForm)
+      if (filters.minPrice) params.set('minPrice', filters.minPrice)
+      if (filters.maxPrice) params.set('maxPrice', filters.maxPrice)
+      if (filters.sortBy) params.set('sortBy', filters.sortBy)
+      if (filters.sortOrder) params.set('sortOrder', filters.sortOrder)
+      params.set('page', pagination.page.toString())
+      params.set('limit', pagination.limit.toString())
+      
+      const response = await apiRequest(`/api/products/search?${params.toString()}`)
+      
+      setProducts(response.products || [])
+      setPagination({
+        page: response.page || 1,
+        limit: response.limit || 20,
+        total: response.totalCount || 0,
+        totalPages: response.totalPages || 0
+      })
     } catch (error) {
       console.error('Failed to fetch products:', error)
       showMessage('Failed to load products', 'error')
@@ -79,148 +112,56 @@ function CataloguePage() {
 
   const fetchCategories = async () => {
     try {
-      // Temporarily disable categories fetch to avoid 404 error
-      // const response = await apiRequest('/api/categories')
-      // setCategories(response)
-      setCategories([])
+      const response = await apiRequest('/api/products/categories')
+      setCategories(response || [])
     } catch (error) {
       console.error('Failed to fetch categories:', error)
+      setCategories([])
     }
   }
 
   const fetchBrands = async () => {
     try {
-      // Temporarily disable brands fetch to avoid 404 error
-      // const response = await apiRequest('/api/brands')
-      // setBrands(response)
-      setBrands([])
+      const response = await apiRequest('/api/products/brands')
+      setBrands(response || [])
     } catch (error) {
       console.error('Failed to fetch brands:', error)
-    }
-  }
-
-  const fetchRootCategories = async () => {
-    try {
-      // Temporarily disable root categories fetch to avoid 404 error
-      // const response = await apiRequest('/api/categories/root')
-      // setRootCategories(response)
-      setRootCategories([])
-    } catch (error) {
-      console.error('Failed to fetch root categories:', error)
-    }
-  }
-
-  const fetchRootBrands = async () => {
-    try {
-      // Temporarily disable brands fetch to avoid 404 error
-      // const response = await apiRequest('/api/brands/root')
-      // setRootBrands(response)
-      setRootBrands([])
-    } catch (error) {
-      console.error('Failed to fetch root brands:', error)
+      setBrands([])
     }
   }
 
   const fetchDosageForms = async () => {
     try {
-      // For now, use static dosage forms - can be made dynamic later
-      const forms = ['Tablet', 'Capsule', 'Syrup', 'Injection', 'Ointment', 'Drops', 'Inhaler', 'Patch', 'Powder', 'Gel']
-      setDosageForms(forms)
+      const response = await apiRequest('/api/products/dosage-forms')
+      setDosageForms(response || [])
     } catch (error) {
       console.error('Failed to fetch dosage forms:', error)
+      setDosageForms([])
     }
   }
 
-  const fetchActiveIngredients = async () => {
-    try {
-      // For now, use static active ingredients - can be made dynamic later
-      const ingredients = ['Paracetamol', 'Ibuprofen', 'Amoxicillin', 'Aspirin', 'Caffeine', 'Vitamin C', 'Vitamin D', 'Calcium', 'Iron', 'Zinc']
-      setActiveIngredients(ingredients)
-    } catch (error) {
-      console.error('Failed to fetch active ingredients:', error)
+  const handleFilterChange = (key, value) => {
+    setFilters(prev => ({ ...prev, [key]: value }))
+    setPagination(prev => ({ ...prev, page: 1 })) // Reset to first page when filters change
+  }
+  
+  const handleSearchChange = (value) => {
+    handleFilterChange('search', value)
+  }
+  
+  const handleSortChange = (value) => {
+    if (value.includes('price-low')) {
+      setFilters(prev => ({ ...prev, sortBy: 'price-low', sortOrder: 'asc' }))
+    } else if (value.includes('price-high')) {
+      setFilters(prev => ({ ...prev, sortBy: 'price-high', sortOrder: 'desc' }))
+    } else if (value.includes('name')) {
+      const [sortBy, sortOrder] = value.split('-')
+      setFilters(prev => ({ ...prev, sortBy: 'name', sortOrder }))
     }
   }
-
-  const handleCategoryChange = (categoryId, checked) => {
-    setFilters(prev => ({
-      ...prev,
-      categories: checked 
-        ? [...prev.categories, categoryId]
-        : prev.categories.filter(id => id !== categoryId)
-    }))
-  }
-
-  const handleBrandChange = (brandId, checked) => {
-    setFilters(prev => ({
-      ...prev,
-      brands: checked 
-        ? [...prev.brands, brandId]
-        : prev.brands.filter(id => id !== brandId)
-    }))
-  }
-
-  const handleCategoryTypeChange = (type, checked) => {
-    setFilters(prev => ({
-      ...prev,
-      categoryTypes: checked 
-        ? [...prev.categoryTypes, type]
-        : prev.categoryTypes.filter(t => t !== type)
-    }))
-  }
-
-  const handleBrandTypeChange = (type, checked) => {
-    setFilters(prev => ({
-      ...prev,
-      brandTypes: checked 
-        ? [...prev.brandTypes, type]
-        : prev.brandTypes.filter(t => t !== type)
-    }))
-  }
-
-  const handlePriceRangeChange = (range) => {
-    setFilters(prev => ({
-      ...prev,
-      priceRange: prev.priceRange === range ? '' : range
-    }))
-  }
-
-  const handlePrescriptionFilter = (value) => {
-    setFilters(prev => ({
-      ...prev,
-      prescriptionRequired: prev.prescriptionRequired === value ? null : value
-    }))
-  }
-
-  const handleDosageFormChange = (form, checked) => {
-    setFilters(prev => ({
-      ...prev,
-      dosageForms: checked 
-        ? [...prev.dosageForms, form]
-        : prev.dosageForms.filter(f => f !== form)
-    }))
-  }
-
-  const handleActiveIngredientChange = (ingredient, checked) => {
-    setFilters(prev => ({
-      ...prev,
-      activeIngredients: checked 
-        ? [...prev.activeIngredients, ingredient]
-        : prev.activeIngredients.filter(i => i !== ingredient)
-    }))
-  }
-
-  const handleExpiryRangeChange = (range) => {
-    setFilters(prev => ({
-      ...prev,
-      expiryRange: prev.expiryRange === range ? '' : range
-    }))
-  }
-
-  const handleStockRangeChange = (range) => {
-    setFilters(prev => ({
-      ...prev,
-      stockRange: prev.stockRange === range ? '' : range
-    }))
+  
+  const handlePageChange = (page) => {
+    setPagination(prev => ({ ...prev, page }))
   }
 
   const handleAddToCart = async (product) => {
@@ -295,18 +236,17 @@ function CataloguePage() {
 
   const clearFilters = () => {
     setFilters({
-      categories: [],
-      brands: [],
-      categoryTypes: [],
-      brandTypes: [],
-      priceRange: '',
-      prescriptionRequired: null,
-      dosageForms: [],
-      activeIngredients: [],
-      expiryRange: '',
-      stockRange: '',
-      inStock: true
+      search: '',
+      categoryId: '',
+      brandId: '',
+      prescriptionRequired: '',
+      dosageForm: '',
+      minPrice: '',
+      maxPrice: '',
+      sortBy: 'name',
+      sortOrder: 'asc'
     })
+    setPagination(prev => ({ ...prev, page: 1 }))
   }
 
   const closeFilters = () => {
@@ -371,19 +311,33 @@ function CataloguePage() {
       <div className="catalogue-header">
         <h2>Medicine Catalogue</h2>
         <div className="catalogue-controls">
+          <div className="search-bar">
+            <input
+              type="text"
+              placeholder="Search products..."
+              value={filters.search}
+              onChange={(e) => handleSearchChange(e.target.value)}
+              className="search-input"
+            />
+            <button className="search-btn" onClick={() => handleSearchChange(filters.search)}>
+              Search
+            </button>
+          </div>
+          
           <button className="filter-toggle-btn" onClick={() => setShowFilters(!showFilters)}>
             <span className="filter-icon">☰</span> Filters
-            {Object.values(filters).some(val => 
-              Array.isArray(val) ? val.length > 0 : val !== null && val !== ''
-            ) && <span className="filter-indicator">•</span>}
+            {Object.values(filters).some(val => val && val !== '') && (
+              <span className="filter-indicator">●</span>
+            )}
           </button>
+          
           <div className="sort">
             <label>Sort: 
-              <select value={sortBy} onChange={(e) => setSortBy(e.target.value)}>
-                <option value="name">Name</option>
-                <option value="price-low">Price: Low to High</option>
-                <option value="price-high">Price: High to Low</option>
-                <option value="newest">Newest First</option>
+              <select value={filters.sortBy === 'price-low' ? 'price-low-asc' : filters.sortBy === 'price-high' ? 'price-high-desc' : `${filters.sortBy}-${filters.sortOrder}`} onChange={(e) => handleSortChange(e.target.value)}>
+                <option value="name-asc">Name: A to Z</option>
+                <option value="name-desc">Name: Z to A</option>
+                <option value="price-low-asc">Price: Low to High</option>
+                <option value="price-high-desc">Price: High to Low</option>
               </select>
             </label>
           </div>
@@ -397,199 +351,66 @@ function CataloguePage() {
         <aside className={`catalogue-filters ${showFilters ? 'open' : 'closed'}`}>
           <div className="filters-header">
             <h3>Filters</h3>
-            <button className="close-filters-btn" onClick={() => setShowFilters(false)}>✕</button>
+            <button className="close-filters-btn" onClick={closeFilters}>✕</button>
           </div>
 
           {/* Categories */}
           <div className="filter-section">
             <h3>Categories</h3>
-            {rootCategories.map(category => (
-              <div key={category.id} className="hierarchical-filter-item">
-                <div className="filter-item-header">
-                  <input 
-                    type="checkbox" 
-                    id={`category-${category.id}`}
-                    checked={filters.categories.includes(category.id)}
-                    onChange={(e) => handleCategoryChange(category.id, e.target.checked)}
-                  />
-                  <label htmlFor={`category-${category.id}`} className="filter-label">
+            <div className="filter-item">
+              <select 
+                value={filters.categoryId} 
+                onChange={(e) => handleFilterChange('categoryId', e.target.value)}
+                className="filter-select"
+              >
+                <option value="">All Categories</option>
+                {categories.map(category => (
+                  <option key={category.id} value={category.id}>
                     {category.name}
-                  </label>
-                  {categories.some(cat => cat.parentId === category.id) && (
-                    <button 
-                      className="expand-btn"
-                      onClick={() => toggleCategoryExpansion(category.id)}
-                    >
-                      {expandedCategories.has(category.id) ? '−' : '+'}
-                    </button>
-                  )}
-                </div>
-                {expandedCategories.has(category.id) && (
-                  <div className="sub-filters">
-                    {categories
-                      .filter(cat => cat.parentId === category.id)
-                      .map(subCategory => (
-                        <div key={subCategory.id} className="filter-item sub-filter">
-                          <input 
-                            type="checkbox" 
-                            id={`category-${subCategory.id}`}
-                            checked={filters.categories.includes(subCategory.id)}
-                            onChange={(e) => handleCategoryChange(subCategory.id, e.target.checked)}
-                          />
-                          <label htmlFor={`category-${subCategory.id}`}>
-                            {subCategory.name}
-                          </label>
-                        </div>
-                      ))}
-                  </div>
-                )}
-              </div>
-            ))}
-            
-            {/* Category Type Options */}
-            <div className="filter-item">
-              <input 
-                type="checkbox" 
-                id="category-type-medicine"
-                checked={filters.categoryTypes.includes('MEDICINE')}
-                onChange={(e) => handleCategoryTypeChange('MEDICINE', e.target.checked)}
-              />
-              <label htmlFor="category-type-medicine">Medicine</label>
-            </div>
-            <div className="filter-item">
-              <input 
-                type="checkbox" 
-                id="category-type-supplement"
-                checked={filters.categoryTypes.includes('SUPPLEMENT')}
-                onChange={(e) => handleCategoryTypeChange('SUPPLEMENT', e.target.checked)}
-              />
-              <label htmlFor="category-type-supplement">Health Supplement</label>
-            </div>
-            <div className="filter-item">
-              <input 
-                type="checkbox" 
-                id="category-type-personal-care"
-                checked={filters.categoryTypes.includes('PERSONAL_CARE')}
-                onChange={(e) => handleCategoryTypeChange('PERSONAL_CARE', e.target.checked)}
-              />
-              <label htmlFor="category-type-personal-care">Personal Care</label>
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 
           {/* Brands */}
           <div className="filter-section">
             <h3>Brands</h3>
-            {rootBrands.map(brand => (
-              <div key={brand.id} className="hierarchical-filter-item">
-                <div className="filter-item-header">
-                  <input 
-                    type="checkbox" 
-                    id={`brand-${brand.id}`}
-                    checked={filters.brands.includes(brand.id)}
-                    onChange={(e) => handleBrandChange(brand.id, e.target.checked)}
-                  />
-                  <label htmlFor={`brand-${brand.id}`} className="filter-label">
-                    {brand.name}
-                  </label>
-                  {brands.some(b => b.parentId === brand.id) && (
-                    <button 
-                      className="expand-btn"
-                      onClick={() => toggleBrandExpansion(brand.id)}
-                    >
-                      {expandedBrands.has(brand.id) ? '−' : '+'}
-                    </button>
-                  )}
-                </div>
-                {expandedBrands.has(brand.id) && (
-                  <div className="sub-filters">
-                    {brands
-                      .filter(b => b.parentId === brand.id)
-                      .map(subBrand => (
-                        <div key={subBrand.id} className="filter-item sub-filter">
-                          <input 
-                            type="checkbox" 
-                            id={`brand-${subBrand.id}`}
-                            checked={filters.brands.includes(subBrand.id)}
-                            onChange={(e) => handleBrandChange(subBrand.id, e.target.checked)}
-                          />
-                          <label htmlFor={`brand-${subBrand.id}`}>
-                            {subBrand.name}
-                          </label>
-                        </div>
-                      ))}
-                  </div>
-                )}
-              </div>
-            ))}
-            
-            {/* Brand Type Options */}
             <div className="filter-item">
-              <input 
-                type="checkbox" 
-                id="brand-type-manufacturer"
-                checked={filters.brandTypes.includes('MANUFACTURER')}
-                onChange={(e) => handleBrandTypeChange('MANUFACTURER', e.target.checked)}
-              />
-              <label htmlFor="brand-type-manufacturer">Manufacturer</label>
-            </div>
-            <div className="filter-item">
-              <input 
-                type="checkbox" 
-                id="brand-type-distributor"
-                checked={filters.brandTypes.includes('DISTRIBUTOR')}
-                onChange={(e) => handleBrandTypeChange('DISTRIBUTOR', e.target.checked)}
-              />
-              <label htmlFor="brand-type-distributor">Distributor</label>
-            </div>
-            <div className="filter-item">
-              <input 
-                type="checkbox" 
-                id="brand-type-generic"
-                checked={filters.brandTypes.includes('GENERIC')}
-                onChange={(e) => handleBrandTypeChange('GENERIC', e.target.checked)}
-              />
-              <label htmlFor="brand-type-generic">Generic</label>
+              <select 
+                value={filters.brandId} 
+                onChange={(e) => handleFilterChange('brandId', e.target.value)}
+                className="filter-select"
+              >
+                <option value="">All Brands</option>
+                {brands.map(brand => (
+                  <option key={brand.id} value={brand.id}>
+                    {brand.manufacturerName || brand.name}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 
           {/* Price Range */}
           <div className="filter-section">
             <h3>Price Range</h3>
-            <div className="filter-item">
-              <input 
-                type="checkbox" 
-                id="price-0-100"
-                checked={filters.priceRange === '0-100'}
-                onChange={() => handlePriceRangeChange('0-100')}
+            <div className="price-range-inputs">
+              <input
+                type="number"
+                placeholder="Min Price"
+                value={filters.minPrice}
+                onChange={(e) => handleFilterChange('minPrice', e.target.value)}
+                className="price-input"
               />
-              <label htmlFor="price-0-100">Under ₹100</label>
-            </div>
-            <div className="filter-item">
-              <input 
-                type="checkbox" 
-                id="price-100-500"
-                checked={filters.priceRange === '100-500'}
-                onChange={() => handlePriceRangeChange('100-500')}
+              <span>-</span>
+              <input
+                type="number"
+                placeholder="Max Price"
+                value={filters.maxPrice}
+                onChange={(e) => handleFilterChange('maxPrice', e.target.value)}
+                className="price-input"
               />
-              <label htmlFor="price-100-500">₹100 - ₹500</label>
-            </div>
-            <div className="filter-item">
-              <input 
-                type="checkbox" 
-                id="price-500-1000"
-                checked={filters.priceRange === '500-1000'}
-                onChange={() => handlePriceRangeChange('500-1000')}
-              />
-              <label htmlFor="price-500-1000">₹500 - ₹1000</label>
-            </div>
-            <div className="filter-item">
-              <input 
-                type="checkbox" 
-                id="price-1000+"
-                checked={filters.priceRange === '1000-'}
-                onChange={() => handlePriceRangeChange('1000-')}
-              />
-              <label htmlFor="price-1000+">Above ₹1000</label>
             </div>
           </div>
 
@@ -597,132 +418,34 @@ function CataloguePage() {
           <div className="filter-section">
             <h3>Prescription</h3>
             <div className="filter-item">
-              <input 
-                type="checkbox" 
-                id="prescription-yes"
-                checked={filters.prescriptionRequired === true}
-                onChange={() => handlePrescriptionFilter(true)}
-              />
-              <label htmlFor="prescription-yes">Prescription Required</label>
-            </div>
-            <div className="filter-item">
-              <input 
-                type="checkbox" 
-                id="prescription-no"
-                checked={filters.prescriptionRequired === false}
-                onChange={() => handlePrescriptionFilter(false)}
-              />
-              <label htmlFor="prescription-no">No Prescription Required</label>
+              <select 
+                value={filters.prescriptionRequired} 
+                onChange={(e) => handleFilterChange('prescriptionRequired', e.target.value)}
+                className="filter-select"
+              >
+                <option value="">All Products</option>
+                <option value="true">Prescription Required</option>
+                <option value="false">No Prescription Required</option>
+              </select>
             </div>
           </div>
 
-          {/* Dosage Forms */}
+          {/* Dosage Form */}
           <div className="filter-section">
             <h3>Dosage Form</h3>
-            {dosageForms.map(form => (
-              <div key={form} className="filter-item">
-                <input 
-                  type="checkbox" 
-                  id={`dosage-${form}`}
-                  checked={filters.dosageForms.includes(form)}
-                  onChange={(e) => handleDosageFormChange(form, e.target.checked)}
-                />
-                <label htmlFor={`dosage-${form}`}>{form}</label>
-              </div>
-            ))}
-          </div>
-
-          {/* Active Ingredients */}
-          <div className="filter-section">
-            <h3>Active Ingredient</h3>
-            {activeIngredients.map(ingredient => (
-              <div key={ingredient} className="filter-item">
-                <input 
-                  type="checkbox" 
-                  id={`ingredient-${ingredient}`}
-                  checked={filters.activeIngredients.includes(ingredient)}
-                  onChange={(e) => handleActiveIngredientChange(ingredient, e.target.checked)}
-                />
-                <label htmlFor={`ingredient-${ingredient}`}>{ingredient}</label>
-              </div>
-            ))}
-          </div>
-
-          {/* Stock Range */}
-          <div className="filter-section">
-            <h3>Stock Range</h3>
             <div className="filter-item">
-              <input 
-                type="checkbox" 
-                id="stock-0-10"
-                checked={filters.stockRange === '0-10'}
-                onChange={() => handleStockRangeChange('0-10')}
-              />
-              <label htmlFor="stock-0-10">0-10 units</label>
-            </div>
-            <div className="filter-item">
-              <input 
-                type="checkbox" 
-                id="stock-10-50"
-                checked={filters.stockRange === '10-50'}
-                onChange={() => handleStockRangeChange('10-50')}
-              />
-              <label htmlFor="stock-10-50">10-50 units</label>
-            </div>
-            <div className="filter-item">
-              <input 
-                type="checkbox" 
-                id="stock-50+"
-                checked={filters.stockRange === '50-'}
-                onChange={() => handleStockRangeChange('50-')}
-              />
-              <label htmlFor="stock-50+">50+ units</label>
-            </div>
-          </div>
-
-          {/* Expiry Range */}
-          <div className="filter-section">
-            <h3>Expiry</h3>
-            <div className="filter-item">
-              <input 
-                type="checkbox" 
-                id="expiry-30"
-                checked={filters.expiryRange === '30'}
-                onChange={() => handleExpiryRangeChange('30')}
-              />
-              <label htmlFor="expiry-30">Expiring in 30 days</label>
-            </div>
-            <div className="filter-item">
-              <input 
-                type="checkbox" 
-                id="expiry-90"
-                checked={filters.expiryRange === '90'}
-                onChange={() => handleExpiryRangeChange('90')}
-              />
-              <label htmlFor="expiry-90">Expiring in 90 days</label>
-            </div>
-            <div className="filter-item">
-              <input 
-                type="checkbox" 
-                id="expiry-180+"
-                checked={filters.expiryRange === '180+'}
-                onChange={() => handleExpiryRangeChange('180+')}
-              />
-              <label htmlFor="expiry-180+">Expiring in 6+ months</label>
-            </div>
-          </div>
-
-          {/* Availability */}
-          <div className="filter-section">
-            <h3>Availability</h3>
-            <div className="filter-item">
-              <input 
-                type="checkbox" 
-                id="in-stock"
-                checked={filters.inStock}
-                onChange={(e) => setFilters(prev => ({...prev, inStock: e.target.checked}))}
-              />
-              <label htmlFor="in-stock">In Stock Only</label>
+              <select 
+                value={filters.dosageForm} 
+                onChange={(e) => handleFilterChange('dosageForm', e.target.value)}
+                className="filter-select"
+              >
+                <option value="">All Forms</option>
+                {dosageForms.map(form => (
+                  <option key={form} value={form}>
+                    {form.charAt(0) + form.slice(1).toLowerCase()}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 
@@ -738,7 +461,7 @@ function CataloguePage() {
           ) : (
             <>
               <div className="products-count">
-                Showing {products.length} products
+                Showing {products.length} of {pagination.total} products
               </div>
               <div className="products-grid">
                 {products.map(product => (
@@ -780,8 +503,14 @@ function CataloguePage() {
                       
                       <div className="product-pricing">
                         <div className="price-row">
-                          <span className="current-price">₹{product.mrp || product.currentPrice}</span>
+                          <span className="current-price">₹{product.salePrice || product.mrp || product.currentPrice}</span>
+                          {product.hasDiscount && (
+                            <span className="discount-badge">-{product.discountPercentage}%</span>
+                          )}
                         </div>
+                        {product.mrp && product.salePrice && product.mrp > product.salePrice && (
+                          <div className="original-price">₹{product.mrp}</div>
+                        )}
                       </div>
                       
                       <div className="product-stock">
@@ -809,6 +538,53 @@ function CataloguePage() {
                   </div>
                 ))}
               </div>
+              
+              {/* Pagination */}
+              {pagination.totalPages > 1 && (
+                <div className="pagination">
+                  <button 
+                    className="pagination-btn" 
+                    disabled={pagination.page === 1}
+                    onClick={() => handlePageChange(pagination.page - 1)}
+                  >
+                    Previous
+                  </button>
+                  
+                  <div className="pagination-numbers">
+                    {Array.from({ length: Math.min(5, pagination.totalPages) }, (_, i) => {
+                      let pageNum
+                      if (pagination.totalPages <= 5) {
+                        pageNum = i + 1
+                      } else if (pagination.page <= 3) {
+                        pageNum = i + 1
+                      } else if (pagination.page >= pagination.totalPages - 2) {
+                        pageNum = pagination.totalPages - 4 + i
+                      } else {
+                        pageNum = pagination.page - 2 + i
+                      }
+                      
+                      return (
+                        <button
+                          key={pageNum}
+                          className={`pagination-number ${pagination.page === pageNum ? 'active' : ''}`}
+                          onClick={() => handlePageChange(pageNum)}
+                        >
+                          {pageNum}
+                        </button>
+                      )
+                    })}
+                  </div>
+                  
+                  <button 
+                    className="pagination-btn" 
+                    disabled={pagination.page === pagination.totalPages}
+                    onClick={() => handlePageChange(pagination.page + 1)}
+                  >
+                    Next
+                  </button>
+                </div>
+              )}
+              
               {products.length === 0 && (
                 <div className="no-products">
                   <h3>No products found</h3>

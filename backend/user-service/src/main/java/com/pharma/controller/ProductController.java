@@ -1,9 +1,8 @@
 package com.pharma.controller;
 
-import com.pharma.entity.Product;
-import com.pharma.entity.ProductImage;
-import com.pharma.entity.ProductPrice;
-import com.pharma.entity.ProductInventory;
+import com.pharma.entity.*;
+import jakarta.inject.Inject;
+import jakarta.persistence.EntityManager;
 import jakarta.transaction.Transactional;
 import jakarta.ws.rs.*;
 import jakarta.ws.rs.core.MediaType;
@@ -166,7 +165,348 @@ public class ProductController {
         }
     }
     
-    @POST
+    @GET
+    @Path("/search")
+    @Transactional
+    public Response searchProducts(
+        @QueryParam("q") String searchQuery,
+        @QueryParam("categoryId") Long categoryId,
+        @QueryParam("brandId") Long brandId,
+        @QueryParam("prescriptionRequired") Boolean prescriptionRequired,
+        @QueryParam("dosageForm") String dosageForm,
+        @QueryParam("minPrice") Double minPrice,
+        @QueryParam("maxPrice") Double maxPrice,
+        @QueryParam("sortBy") @DefaultValue("name") String sortBy,
+        @QueryParam("sortOrder") @DefaultValue("asc") String sortOrder,
+        @QueryParam("page") @DefaultValue("1") Integer page,
+        @QueryParam("limit") @DefaultValue("20") Integer limit
+    ) {
+        try {
+            System.out.println("=== searchProducts called ===");
+            System.out.println("Search query: " + searchQuery);
+            System.out.println("Filters - categoryId: " + categoryId + ", brandId: " + brandId + ", prescriptionRequired: " + prescriptionRequired);
+            System.out.println("Sort by: " + sortBy + ", order: " + sortOrder);
+            
+            // Build base query
+            StringBuilder query = new StringBuilder("SELECT DISTINCT p FROM Product p WHERE p.isActive = true");
+            Map<String, Object> params = new HashMap<>();
+            int paramIndex = 1;
+            
+            // Add search conditions - comprehensive fuzzy search with phrase support and boolean operators
+            if (searchQuery != null && !searchQuery.trim().isEmpty()) {
+                // Parse search query for phrases and boolean operators
+                String processedQuery = parseSearchQuery(searchQuery.toLowerCase());
+                System.out.println("Processed search query: " + processedQuery);
+                
+                query.append(" AND (");
+                boolean hasSearchTerms = false;
+                
+                // Split processed query by boolean operators (AND, OR, NOT)
+                String[] booleanParts = processedQuery.split("\\s+(?=|!)\\s+");
+                String[] searchTerms = new String[0];
+                
+                for (String part : booleanParts) {
+                    if (part.startsWith("\"") && part.endsWith("\"")) {
+                        // Exact phrase search
+                        String phrase = part.substring(1, part.length() - 1);
+                        query.append("LOWER(p.name) LIKE LOWER(:param" + paramIndex + ")");
+                        params.put("param" + paramIndex++, "%" + phrase + "%");
+                        query.append(" OR LOWER(p.description) LIKE LOWER(:param" + paramIndex + ")");
+                        params.put("param" + paramIndex++, "%" + phrase + "%");
+                        query.append(" OR LOWER(p.sku) LIKE LOWER(:param" + paramIndex + ")");
+                        params.put("param" + paramIndex++, "%" + phrase + "%");
+                        hasSearchTerms = true;
+                    } else if (!part.trim().isEmpty()) {
+                        // Regular term
+                        searchTerms = Arrays.copyOf(searchTerms, searchTerms.length + 1);
+                        searchTerms[searchTerms.length - 1] = part.trim();
+                    }
+                }
+                
+                // Search for each term
+                for (int i = 0; i < searchTerms.length; i++) {
+                    String term = searchTerms[i];
+                    if (!term.isEmpty()) {
+                        // Product name fuzzy search
+                        query.append("LOWER(p.name) LIKE LOWER(:param" + paramIndex + ")");
+                        params.put("param" + paramIndex++, "%" + term + "%");
+                        
+                        // Product description fuzzy search
+                        query.append(" OR LOWER(p.description) LIKE LOWER(:param" + paramIndex + ")");
+                        params.put("param" + paramIndex++, "%" + term + "%");
+                        
+                        // Product SKU fuzzy search
+                        query.append(" OR LOWER(p.sku) LIKE LOWER(:param" + paramIndex + ")");
+                        params.put("param" + paramIndex++, "%" + term + "%");
+                        
+                        // Product strength fuzzy search
+                        query.append(" OR LOWER(p.strength) LIKE LOWER(:param" + paramIndex + ")");
+                        params.put("param" + paramIndex++, "%" + term + "%");
+                        
+                        // Dosage form fuzzy search
+                        query.append(" OR LOWER(p.dosageForm) LIKE LOWER(:param" + paramIndex + ")");
+                        params.put("param" + paramIndex++, "%" + term + "%");
+                        
+                        // Brand manufacturer name fuzzy search
+                        query.append(" OR EXISTS (SELECT b FROM Brand b WHERE b.id = p.brandId AND LOWER(b.manufacturerName) LIKE LOWER(:param" + paramIndex + "))");
+                        params.put("param" + paramIndex++, "%" + term + "%");
+                        
+                        // Category name fuzzy search
+                        query.append(" OR EXISTS (SELECT c FROM Category c WHERE c.id = p.categoryId AND LOWER(c.name) LIKE LOWER(:param" + paramIndex + "))");
+                        params.put("param" + paramIndex++, "%" + term + "%");
+                        
+                        hasSearchTerms = true;
+                    }
+                }
+                
+                // If no search terms, add basic search
+                if (!hasSearchTerms) {
+                    query.append("LOWER(p.name) LIKE LOWER(:param" + paramIndex + ")");
+                    params.put("param" + paramIndex++, "%" + searchQuery.toLowerCase() + "%");
+                    query.append(" OR LOWER(p.description) LIKE LOWER(:param" + paramIndex + ")");
+                    params.put("param" + paramIndex++, "%" + searchQuery.toLowerCase() + "%");
+                    query.append(" OR LOWER(p.sku) LIKE LOWER(:param" + paramIndex + ")");
+                    params.put("param" + paramIndex++, "%" + searchQuery.toLowerCase() + "%");
+                }
+                
+                query.append(")");
+            }
+            
+            // Add filters
+            if (categoryId != null) {
+                query.append(" AND p.categoryId = :param" + paramIndex);
+                params.put("param" + paramIndex++, categoryId);
+            }
+            
+            if (brandId != null) {
+                query.append(" AND p.brandId = :param" + paramIndex);
+                params.put("param" + paramIndex++, brandId);
+            }
+            
+            if (prescriptionRequired != null) {
+                query.append(" AND p.prescriptionRequired = :param" + paramIndex);
+                params.put("param" + paramIndex++, prescriptionRequired);
+            }
+            
+            if (dosageForm != null && !dosageForm.trim().isEmpty()) {
+                try {
+                    Product.DosageForm dosageFormEnum = Product.DosageForm.valueOf(dosageForm.toUpperCase());
+                    query.append(" AND p.dosageForm = :param" + paramIndex);
+                    params.put("param" + paramIndex++, dosageFormEnum);
+                } catch (IllegalArgumentException e) {
+                    System.out.println("Invalid dosage form: " + dosageForm);
+                    // Skip invalid dosage form
+                }
+            }
+            
+            // Add price range filtering using subqueries
+            if (minPrice != null) {
+                query.append(" AND EXISTS (SELECT pp FROM ProductPrice pp WHERE pp.product.id = p.id AND pp.validFrom <= CURRENT_TIMESTAMP AND (pp.validTo IS NULL OR pp.validTo >= CURRENT_TIMESTAMP) AND pp.salePrice >= :param" + paramIndex + ")");
+                params.put("param" + paramIndex++, minPrice);
+            }
+            
+            if (maxPrice != null) {
+                query.append(" AND EXISTS (SELECT pp FROM ProductPrice pp WHERE pp.product.id = p.id AND pp.validFrom <= CURRENT_TIMESTAMP AND (pp.validTo IS NULL OR pp.validTo >= CURRENT_TIMESTAMP) AND pp.salePrice <= :param" + paramIndex + ")");
+                params.put("param" + paramIndex++, maxPrice);
+            }
+            
+            // Add sorting - use subquery approach for price sorting to avoid JOIN issues
+            String sortClause = "ORDER BY p.name " + sortOrder;
+            
+            if ("price-low".equals(sortBy) || "price-high".equals(sortBy)) {
+                sortClause = "ORDER BY (SELECT pp.salePrice FROM ProductPrice pp WHERE pp.product.id = p.id AND pp.validFrom <= CURRENT_TIMESTAMP AND (pp.validTo IS NULL OR pp.validTo >= CURRENT_TIMESTAMP)) " + sortOrder;
+            } else if ("name".equals(sortBy)) {
+                sortClause = "ORDER BY p.name " + sortOrder;
+            }
+            
+            query.append(" ").append(sortClause);
+            
+            System.out.println("Final query: " + query.toString());
+            System.out.println("Parameters: " + params);
+            
+            // Execute query
+            jakarta.persistence.Query jpaQuery = entityManager.createQuery(query.toString());
+            params.forEach(jpaQuery::setParameter);
+            
+            // Get total count - include same filters as main query
+            String countQuery = "SELECT COUNT(DISTINCT p.id) FROM Product p WHERE p.isActive = true";
+            Map<String, Object> countParams = new HashMap<>();
+            int countParamIndex = 1;
+            
+            // Add same search conditions to count query
+            if (searchQuery != null && !searchQuery.trim().isEmpty()) {
+                countQuery += " AND (";
+                
+                // Product name fuzzy search
+                countQuery += "LOWER(p.name) LIKE LOWER(:param" + countParamIndex + ")";
+                countParams.put("param" + countParamIndex++, "%" + searchQuery.toLowerCase() + "%");
+                
+                // Product description fuzzy search
+                countQuery += " OR LOWER(p.description) LIKE LOWER(:param" + countParamIndex + ")";
+                countParams.put("param" + countParamIndex++, "%" + searchQuery.toLowerCase() + "%");
+                
+                // Product SKU fuzzy search
+                countQuery += " OR LOWER(p.sku) LIKE LOWER(:param" + countParamIndex + ")";
+                countParams.put("param" + countParamIndex++, "%" + searchQuery.toLowerCase() + "%");
+                
+                // Product strength fuzzy search
+                countQuery += " OR LOWER(p.strength) LIKE LOWER(:param" + countParamIndex + ")";
+                countParams.put("param" + countParamIndex++, "%" + searchQuery.toLowerCase() + "%");
+                
+                // Dosage form fuzzy search
+                countQuery += " OR LOWER(p.dosageForm) LIKE LOWER(:param" + countParamIndex + ")";
+                countParams.put("param" + countParamIndex++, "%" + searchQuery.toLowerCase() + "%");
+                
+                // Brand manufacturer name fuzzy search
+                countQuery += " OR EXISTS (SELECT b FROM Brand b WHERE b.id = p.brandId AND LOWER(b.manufacturerName) LIKE LOWER(:param" + countParamIndex + "))";
+                countParams.put("param" + countParamIndex++, "%" + searchQuery.toLowerCase() + "%");
+                countQuery += " OR EXISTS (SELECT c FROM Category c WHERE c.id = p.categoryId AND LOWER(c.name) LIKE LOWER(:param" + countParamIndex + "))";
+                countParams.put("param" + countParamIndex++, "%" + searchQuery.toLowerCase() + "%");
+                countQuery += ")";
+            }
+            
+            // Add same filters to count query
+            if (categoryId != null) {
+                countQuery += " AND p.categoryId = :param" + countParamIndex;
+                countParams.put("param" + countParamIndex++, categoryId);
+            }
+            
+            if (brandId != null) {
+                countQuery += " AND p.brandId = :param" + countParamIndex;
+                countParams.put("param" + countParamIndex++, brandId);
+            }
+            
+            if (prescriptionRequired != null) {
+                countQuery += " AND p.prescriptionRequired = :param" + countParamIndex;
+                countParams.put("param" + countParamIndex++, prescriptionRequired);
+            }
+            
+            if (dosageForm != null && !dosageForm.trim().isEmpty()) {
+                try {
+                    Product.DosageForm dosageFormEnum = Product.DosageForm.valueOf(dosageForm.toUpperCase());
+                    countQuery += " AND p.dosageForm = :param" + countParamIndex;
+                    countParams.put("param" + countParamIndex++, dosageFormEnum);
+                } catch (IllegalArgumentException e) {
+                    // Skip invalid dosage form
+                }
+            }
+            
+            // Add price range filtering to count query
+            if (minPrice != null) {
+                countQuery += " AND EXISTS (SELECT pp FROM ProductPrice pp WHERE pp.product.id = p.id AND pp.validFrom <= CURRENT_TIMESTAMP AND (pp.validTo IS NULL OR pp.validTo >= CURRENT_TIMESTAMP) AND pp.salePrice >= :param" + countParamIndex + ")";
+                countParams.put("param" + countParamIndex++, minPrice);
+            }
+            
+            if (maxPrice != null) {
+                countQuery += " AND EXISTS (SELECT pp FROM ProductPrice pp WHERE pp.product.id = p.id AND pp.validFrom <= CURRENT_TIMESTAMP AND (pp.validTo IS NULL OR pp.validTo >= CURRENT_TIMESTAMP) AND pp.salePrice <= :param" + countParamIndex + ")";
+                countParams.put("param" + countParamIndex++, maxPrice);
+            }
+            
+            jakarta.persistence.Query countJpaQuery = entityManager.createQuery(countQuery);
+            countParams.forEach(countJpaQuery::setParameter);
+            
+            Long totalCount = (Long) countJpaQuery.getSingleResult();
+            System.out.println("Total count: " + totalCount);
+            
+            // Apply pagination
+            int offset = (page - 1) * limit;
+            jpaQuery.setFirstResult(offset);
+            jpaQuery.setMaxResults(limit);
+            
+            @SuppressWarnings("unchecked")
+            List<Product> products = jpaQuery.getResultList();
+            System.out.println("Found " + products.size() + " products");
+            
+            // Convert to DTOs
+            List<ProductDTO> productDTOs = products.stream()
+                .map(this::convertToProductDTO)
+                .collect(Collectors.toList());
+            
+            // Create response
+            Map<String, Object> response = new HashMap<>();
+            response.put("products", productDTOs);
+            response.put("totalCount", totalCount);
+            response.put("page", page);
+            response.put("limit", limit);
+            response.put("totalPages", (int) Math.ceil((double) totalCount / limit));
+            
+            return Response.ok(response).build();
+        } catch (Exception e) {
+            System.err.println("Error in searchProducts: " + e.getMessage());
+            e.printStackTrace();
+            return Response.status(Response.Status.INTERNAL_SERVER_ERROR)
+                    .entity(Map.of("error", "Failed to search products: " + e.getMessage()))
+                    .build();
+        }
+    }
+    
+    @GET
+    @Path("/brands")
+    @Transactional
+    public Response getBrands() {
+        try {
+            List<Brand> brands = Brand.list("isActive", true);
+            List<BrandDTO> brandDTOs = brands.stream()
+                .map(brand -> {
+                    BrandDTO dto = new BrandDTO();
+                    dto.setId(brand.id);
+                    dto.setName(brand.name);
+                    dto.setManufacturerName(brand.manufacturerName);
+                    return dto;
+                })
+                .collect(Collectors.toList());
+            
+            return Response.ok(brandDTOs).build();
+        } catch (Exception e) {
+            return Response.status(Response.Status.INTERNAL_SERVER_ERROR)
+                    .entity(Map.of("error", "Failed to fetch brands: " + e.getMessage()))
+                    .build();
+        }
+    }
+    
+    @GET
+    @Path("/categories")
+    @Transactional
+    public Response getCategories() {
+        try {
+            List<Category> categories = Category.list("isActive", true);
+            List<CategoryDTO> categoryDTOs = categories.stream()
+                .map(category -> {
+                    CategoryDTO dto = new CategoryDTO();
+                    dto.setId(category.id);
+                    dto.setName(category.name);
+                    dto.setDescription(category.description);
+                    dto.setSlug(category.slug);
+                    return dto;
+                })
+                .collect(Collectors.toList());
+            
+            return Response.ok(categoryDTOs).build();
+        } catch (Exception e) {
+            return Response.status(Response.Status.INTERNAL_SERVER_ERROR)
+                    .entity(Map.of("error", "Failed to fetch categories: " + e.getMessage()))
+                    .build();
+        }
+    }
+    
+    @GET
+    @Path("/dosage-forms")
+    @Transactional
+    public Response getDosageForms() {
+        try {
+            List<String> dosageForms = Arrays.stream(Product.DosageForm.values())
+                .map(Enum::name)
+                .collect(Collectors.toList());
+            
+            return Response.ok(dosageForms).build();
+        } catch (Exception e) {
+            return Response.status(Response.Status.INTERNAL_SERVER_ERROR)
+                    .entity(Map.of("error", "Failed to fetch dosage forms: " + e.getMessage()))
+                    .build();
+        }
+    }
+    
+    @GET
     @Path("/index-sample")
     @Transactional
     public Response indexSampleProducts() {
@@ -179,6 +519,36 @@ public class ProductController {
                     .build();
         }
     }
+    
+    // Helper method to parse search query with boolean operators
+    private String parseSearchQuery(String searchQuery) {
+        if (searchQuery == null || searchQuery.trim().isEmpty()) {
+            return searchQuery.toLowerCase();
+        }
+        
+        // Handle boolean operators (AND, OR, NOT)
+        String processedQuery = searchQuery.toLowerCase();
+        
+        // Split by boolean operators first
+        String[] booleanParts = processedQuery.split("\\s+(?=|!)\\s+");
+        
+        // Reconstruct query with boolean operators preserved
+        StringBuilder result = new StringBuilder();
+        for (int i = 0; i < booleanParts.length; i++) {
+            if (i > 0) {
+                result.append(" ").append(booleanParts[i]);
+            }
+            // Add the remaining part (terms)
+            if (booleanParts.length > 0) {
+                result.append(" ").append(booleanParts[booleanParts.length - 1]);
+            }
+        }
+        
+        return result.toString();
+    }
+
+    @Inject
+    EntityManager entityManager;
     
     private ProductDTO convertToProductDTO(Product product) {
         ProductDTO dto = new ProductDTO();
@@ -321,5 +691,39 @@ public class ProductController {
         
         public LocalDateTime getUpdatedAt() { return updatedAt; }
         public void setUpdatedAt(LocalDateTime updatedAt) { this.updatedAt = updatedAt; }
+    }
+    
+    public static class BrandDTO {
+        private Long id;
+        private String name;
+        private String manufacturerName;
+        
+        public Long getId() { return id; }
+        public void setId(Long id) { this.id = id; }
+        
+        public String getName() { return name; }
+        public void setName(String name) { this.name = name; }
+        
+        public String getManufacturerName() { return manufacturerName; }
+        public void setManufacturerName(String manufacturerName) { this.manufacturerName = manufacturerName; }
+    }
+    
+    public static class CategoryDTO {
+        private Long id;
+        private String name;
+        private String description;
+        private String slug;
+        
+        public Long getId() { return id; }
+        public void setId(Long id) { this.id = id; }
+        
+        public String getName() { return name; }
+        public void setName(String name) { this.name = name; }
+        
+        public String getDescription() { return description; }
+        public void setDescription(String description) { this.description = description; }
+        
+        public String getSlug() { return slug; }
+        public void setSlug(String slug) { this.slug = slug; }
     }
 }

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useSelector, useDispatch } from 'react-redux'
 import { Routes, Route, useNavigate, useLocation } from 'react-router-dom'
 import { logout } from '../redux/slices/authSlice'
@@ -20,13 +20,120 @@ import CheckoutPage from './pages/CheckoutPage'
 import ProfilePage from './pages/ProfilePage'
 import ProductDetailPage from './pages/ProductDetailPage'
 import './Dashboard.css'
+import './DashboardSearch.css'
 
 function Dashboard() {
   const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [showSearchResults, setShowSearchResults] = useState(false)
+  const [searchResults, setSearchResults] = useState([])
+  const [suggestions, setSuggestions] = useState([])
+  const [showSuggestions, setShowSuggestions] = useState(false)
+  const [isLoadingSuggestions, setIsLoadingSuggestions] = useState(false)
   const navigate = useNavigate()
   const location = useLocation()
   const user = useSelector(state => state.auth?.user)
   const dispatch = useDispatch()
+
+  // Debounce function for suggestions
+  const debounce = (func, delay) => {
+    let timeoutId
+    return (...args) => {
+      clearTimeout(timeoutId)
+      timeoutId = setTimeout(() => func.apply(null, args), delay)
+    }
+  }
+
+  // Fetch suggestions as user types
+  const fetchSuggestions = debounce(async (query) => {
+    if (!query.trim() || query.length < 2) {
+      setSuggestions([])
+      setShowSuggestions(false)
+      return
+    }
+
+    setIsLoadingSuggestions(true)
+    try {
+      const token = localStorage.getItem('token')
+      const response = await fetch(`http://localhost:8081/api/products/search?q=${encodeURIComponent(query)}&sortBy=name&sortOrder=asc&page=1&limit=5`, {
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json'
+        }
+      })
+      
+      if (response.ok) {
+        const data = await response.json()
+        setSuggestions(data.products || [])
+        setShowSuggestions(true)
+        console.log('Search suggestions:', data.products)
+      }
+    } catch (error) {
+      console.error('Suggestions fetch error:', error)
+      setSuggestions([])
+    } finally {
+      setIsLoadingSuggestions(false)
+    }
+  }, 300)
+
+  const handleSearch = async (query) => {
+    setSearchQuery(query)
+    setShowSuggestions(false)
+    
+    if (!query.trim()) {
+      setShowSearchResults(false)
+      setSearchResults([])
+      setSuggestions([])
+      return
+    }
+
+    try {
+      const token = localStorage.getItem('token')
+      const response = await fetch(`http://localhost:8081/api/products/search?q=${encodeURIComponent(query)}&sortBy=name&sortOrder=asc&page=1&limit=10`, {
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json'
+        }
+      })
+      
+      if (response.ok) {
+        const data = await response.json()
+        setSearchResults(data.products || [])
+        setShowSearchResults(true)
+        console.log('Search results:', data.products)
+      } else {
+        console.error('Search failed:', response.status)
+      }
+    } catch (error) {
+      console.error('Search error:', error)
+    }
+  }
+
+  const handleSuggestionClick = (product) => {
+    setSearchQuery(product.name)
+    setShowSuggestions(false)
+    setSuggestions([])
+    handleSearch(product.name)
+  }
+
+  const handleSearchInputChange = (value) => {
+    setSearchQuery(value)
+    fetchSuggestions(value)
+  }
+
+  // Close suggestions when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (showSuggestions && !event.target.closest('.search-input-wrapper')) {
+        setShowSuggestions(false)
+      }
+    }
+
+    document.addEventListener('mousedown', handleClickOutside)
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside)
+    }
+  }, [showSuggestions])
 
   const handleLogout = () => {
     console.log('Logout initiated')
@@ -67,7 +174,60 @@ function Dashboard() {
           <button className="menu-toggle" onClick={() => setSidebarOpen(!sidebarOpen)}>☰</button>
           <h1 className="header-logo">🏥 Medbudy</h1>
         </div>
-        <input type="text" className="header-search" placeholder="Search products, orders, help" />
+        <div className="header-search-container">
+          <div className="search-input-wrapper">
+            <input 
+              type="text" 
+              className="header-search" 
+              placeholder="Search products..." 
+              value={searchQuery}
+              onChange={(e) => handleSearchInputChange(e.target.value)}
+              onKeyPress={(e) => {
+                if (e.key === 'Enter') {
+                  handleSearch(e.target.value)
+                }
+              }}
+              onFocus={() => {
+                if (searchQuery.length >= 2 && suggestions.length > 0) {
+                  setShowSuggestions(true)
+                }
+              }}
+            />
+            
+            {/* Auto-suggestions Dropdown */}
+            {showSuggestions && suggestions.length > 0 && (
+              <div className="suggestions-dropdown">
+                {isLoadingSuggestions ? (
+                  <div className="suggestions-loading">
+                    <div className="loading-spinner"></div>
+                    <span>Loading suggestions...</span>
+                  </div>
+                ) : (
+                  suggestions.map((product, index) => (
+                    <div 
+                      key={product.id} 
+                      className="suggestion-item"
+                      onClick={() => handleSuggestionClick(product)}
+                    >
+                      <div className="suggestion-image">
+                        {product.imageUrl ? (
+                          <img src={product.imageUrl} alt={product.name} />
+                        ) : (
+                          <div className="suggestion-placeholder">💊</div>
+                        )}
+                      </div>
+                      <div className="suggestion-info">
+                        <div className="suggestion-name">{product.name}</div>
+                        <div className="suggestion-price">₹{product.salePrice || product.mrp}</div>
+                        <div className="suggestion-description">{product.description?.substring(0, 60)}...</div>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+        </div>
         <div className="header-right">
           <button 
             className={`header-icon-btn ${isActive('/wishlist') ? 'active' : ''}`}
@@ -125,6 +285,46 @@ function Dashboard() {
 
         <main className="dashboard-main">
           <div className="dashboard-content">
+            {/* Search Results Overlay */}
+            {showSearchResults && (
+              <div className="search-results-overlay">
+                <div className="search-results-header">
+                  <h3>Search Results</h3>
+                  <button className="close-search-results" onClick={() => setShowSearchResults(false)}>
+                    ✕
+                  </button>
+                </div>
+                <div className="search-results-grid">
+                  {searchResults.length > 0 ? (
+                    searchResults.map(product => (
+                      <div key={product.id} className="search-result-card" onClick={() => {
+                        navigate(`/products/${product.id}`)
+                        setShowSearchResults(false)
+                        setSearchQuery('')
+                      }}>
+                        <div className="search-result-image">
+                          {product.imageUrl ? (
+                            <img src={product.imageUrl} alt={product.name} />
+                          ) : (
+                            <div className="placeholder-icon">💊</div>
+                          )}
+                        </div>
+                        <div className="search-result-info">
+                          <h4>{product.name}</h4>
+                          <p className="search-result-price">₹{product.salePrice || product.mrp}</p>
+                          <p className="search-result-description">{product.description?.substring(0, 100)}...</p>
+                        </div>
+                      </div>
+                    ))
+                  ) : (
+                    <div className="no-search-results">
+                      <p>No products found for "{searchQuery}"</p>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+            
             <Routes>
               <Route path="/home" element={<HomePage />} />
               <Route path="/catalogue" element={<CataloguePage />} />
